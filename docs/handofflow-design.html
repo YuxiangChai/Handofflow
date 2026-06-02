@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Handofflow Design Brief</title>
+    <style>
+      :root {
+        --bg: #f6f2e8;
+        --ink: #17211d;
+        --muted: #5e665f;
+        --panel: #fffdf7;
+        --line: #d9cfbd;
+        --green: #176b55;
+        --blue: #244f7a;
+        --red: #bb432c;
+        --gold: #c8892e;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        background:
+          linear-gradient(90deg, rgba(23, 33, 29, 0.05) 1px, transparent 1px),
+          linear-gradient(rgba(23, 33, 29, 0.05) 1px, transparent 1px),
+          var(--bg);
+        background-size: 34px 34px;
+        color: var(--ink);
+        font-family: Georgia, "Times New Roman", serif;
+      }
+
+      main {
+        width: min(1120px, calc(100% - 32px));
+        margin: 0 auto;
+        padding: 48px 0 64px;
+      }
+
+      header {
+        display: grid;
+        grid-template-columns: minmax(0, 1.1fr) minmax(280px, 0.9fr);
+        gap: 28px;
+        align-items: end;
+        min-height: 58vh;
+        border-bottom: 2px solid var(--ink);
+        padding-bottom: 34px;
+      }
+
+      .eyebrow {
+        width: fit-content;
+        margin: 0 0 18px;
+        border: 1px solid var(--red);
+        padding: 8px 10px;
+        color: var(--red);
+        background: rgba(187, 67, 44, 0.08);
+        font: 700 0.78rem/1.1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+      }
+
+      h1 {
+        max-width: 780px;
+        margin: 0;
+        font-size: clamp(3.5rem, 11vw, 9rem);
+        line-height: 0.86;
+        letter-spacing: 0;
+      }
+
+      .lead {
+        margin: 24px 0 0;
+        max-width: 700px;
+        color: var(--muted);
+        font-size: clamp(1.15rem, 2vw, 1.45rem);
+        line-height: 1.55;
+      }
+
+      .summary-card {
+        border: 1px solid var(--ink);
+        background: var(--panel);
+        box-shadow: 14px 14px 0 rgba(23, 33, 29, 0.14);
+        padding: 22px;
+      }
+
+      .summary-card h2,
+      section h2 {
+        margin: 0 0 12px;
+        font-size: 1.1rem;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        letter-spacing: 0;
+      }
+
+      .summary-card p,
+      section p,
+      li {
+        color: var(--muted);
+        line-height: 1.62;
+      }
+
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 16px;
+        margin-top: 28px;
+      }
+
+      section {
+        margin-top: 42px;
+      }
+
+      .panel {
+        border-top: 2px solid var(--ink);
+        background: rgba(255, 253, 247, 0.68);
+        padding: 18px 0 0;
+      }
+
+      .flow {
+        display: grid;
+        grid-template-columns: repeat(5, minmax(130px, 1fr));
+        gap: 10px;
+        margin-top: 18px;
+      }
+
+      .node {
+        min-height: 120px;
+        border: 1px solid var(--line);
+        background: var(--panel);
+        padding: 16px;
+      }
+
+      .node strong {
+        display: block;
+        margin-bottom: 10px;
+        color: var(--ink);
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      }
+
+      .node:nth-child(1) {
+        border-color: var(--blue);
+      }
+
+      .node:nth-child(3) {
+        border-color: var(--green);
+      }
+
+      .node:nth-child(5) {
+        border-color: var(--red);
+      }
+
+      .tag {
+        display: inline-flex;
+        margin: 4px 6px 4px 0;
+        border: 1px solid var(--line);
+        padding: 6px 8px;
+        background: #fffaf0;
+        color: var(--ink);
+        font: 0.84rem/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      }
+
+      pre {
+        overflow: auto;
+        margin: 14px 0 0;
+        border: 1px solid var(--ink);
+        background: #191f1c;
+        color: #f8f1df;
+        padding: 18px;
+        font: 0.9rem/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      }
+
+      ul {
+        margin: 12px 0 0;
+        padding-left: 20px;
+      }
+
+      .two-col {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 20px;
+      }
+
+      .callout {
+        border-left: 5px solid var(--gold);
+        background: rgba(255, 253, 247, 0.8);
+        padding: 14px 18px;
+      }
+
+      @media (max-width: 860px) {
+        header,
+        .grid,
+        .two-col,
+        .flow {
+          grid-template-columns: 1fr;
+        }
+
+        header {
+          min-height: auto;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div>
+          <p class="eyebrow">Design document</p>
+          <h1>Handofflow</h1>
+          <p class="lead">
+            A lightweight asynchronous handoff layer between human-facing chat interfaces
+            and backend execution agents, with the midlayer as the durable control plane.
+          </p>
+        </div>
+        <aside class="summary-card">
+          <h2>Core Thesis</h2>
+          <p>
+            Handofflow should not become another full agent runtime. It should connect chat
+            gateways, a frontend controller, persistent task state, and backend agents such as Codex.
+          </p>
+          <div>
+            <span class="tag">TypeScript</span>
+            <span class="tag">Node.js</span>
+            <span class="tag">Codex SDK</span>
+            <span class="tag">SQLite</span>
+            <span class="tag">Telegram later</span>
+          </div>
+        </aside>
+      </header>
+
+      <section>
+        <h2>Architecture</h2>
+        <div class="flow" aria-label="System architecture">
+          <div class="node">
+            <strong>Gateway</strong>
+            CLI, Telegram, Slack, Discord, or web chat transport.
+          </div>
+          <div class="node">
+            <strong>Frontend Agent</strong>
+            Interprets user intent, replies naturally, and creates task decisions.
+          </div>
+          <div class="node">
+            <strong>Midlayer</strong>
+            Stores tasks, events, updates, runs, context, and routes completion.
+          </div>
+          <div class="node">
+            <strong>Backend Adapter</strong>
+            Unified interface for Codex SDK first, with `codex exec` as fallback.
+          </div>
+          <div class="node">
+            <strong>Codex</strong>
+            Executes backend work asynchronously in isolated task sessions.
+          </div>
+        </div>
+      </section>
+
+      <section class="grid">
+        <article class="panel">
+          <h2>Midlayer Responsibilities</h2>
+          <ul>
+            <li>Create and update durable tasks.</li>
+            <li>Start backend execution asynchronously.</li>
+            <li>Track status, events, artifacts, and run logs.</li>
+            <li>Route backend completion to the frontend agent.</li>
+          </ul>
+        </article>
+        <article class="panel">
+          <h2>Frontend Controller</h2>
+          <ul>
+            <li>Answer ordinary chat.</li>
+            <li>Create tasks only when work should be delegated.</li>
+            <li>Attach follow-up requirements to existing tasks.</li>
+            <li>Turn backend events into user-facing messages.</li>
+          </ul>
+        </article>
+        <article class="panel">
+          <h2>Backend Agent</h2>
+          <ul>
+            <li>Use Codex SDK as the main backend.</li>
+            <li>Keep task execution isolated.</li>
+            <li>Report final results to Handofflow, not directly to users.</li>
+            <li>Persist raw events for debugging.</li>
+          </ul>
+        </article>
+      </section>
+
+      <section class="two-col">
+        <article class="panel">
+          <h2>Codex Frontend Option</h2>
+          <p>
+            Handofflow can use Codex as the frontend controller too. This allows one local
+            Codex install/login to control routing and backend execution, as long as the
+            frontend Codex session is constrained to structured decisions and never executes
+            user tasks directly.
+          </p>
+          <pre>.handofflow/
+  frontend/
+    session.json
+    workspace/
+      AGENTS.md
+      task-index.json</pre>
+        </article>
+        <article class="panel">
+          <h2>Task Workspace</h2>
+          <p>
+            Each backend task has Handofflow-owned logs. It can execute either in a
+            generated task workspace or in an existing folder selected by the user.
+          </p>
+          <pre>.handofflow/
+  tasks/
+    task-0001/
+      backend/
+        logs/
+          request.md
+          final-message.md
+          raw-result.json
+        workspace/
+Existing folder tasks:
+  workingDirectory: /path/to/project</pre>
+        </article>
+      </section>
+
+      <section>
+        <h2>Typical Flow</h2>
+        <pre>User: build a small webpage for my project
+Frontend: creates task-1 through the midlayer
+Midlayer: starts Codex asynchronously
+User: also make it dark mode
+Frontend: attaches update to task-1
+Codex: finishes backend work
+Midlayer: sends completion event to frontend
+Frontend: tells the user task-1 is done</pre>
+      </section>
+
+      <section class="callout">
+        <h2>Design Principle</h2>
+        <p>
+          Handofflow should stay small. Its value is not building another large agent platform,
+          but creating a clean async handoff layer that lets normal messaging interfaces delegate
+          work to powerful backend agents while preserving conversation continuity.
+        </p>
+      </section>
+    </main>
+  </body>
+</html>

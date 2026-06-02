@@ -1,0 +1,24 @@
+{
+  "name": "handofflow",
+  "version": "0.1.0",
+  "description": "Lightweight async handoff layer between chat gateways and Codex backend agents.",
+  "type": "module",
+  "bin": {
+    "handofflow": "dist/src/index.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "check": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "dev": "tsx src/index.ts"
+  },
+  "dependencies": {
+    "@openai/codex-sdk": "^0.136.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.8.0",
+    "vitest": "^4.1.8"
+  }
+}
