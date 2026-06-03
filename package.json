@@ -2,6 +2,7 @@
   "name": "handofflow",
   "version": "0.1.0",
   "description": "Lightweight async handoff layer between chat gateways and Codex backend agents.",
+  "license": "MIT",
   "type": "module",
   "bin": {
     "handofflow": "dist/src/index.js"
