@@ -54,4 +54,14 @@ describe("loadConfig", () => {
     expect(config.telegramBotToken).toBe("bot-token");
     expect(config.telegramAllowedChatIds).toEqual(new Set(["123"]));
   });
+
+  it("treats blank optional path settings as unset", () => {
+    const config = loadConfig(
+      {},
+      ["HANDOFFLOW_WORKSPACE_ROOT=", "HANDOFFLOW_DATA_DIR="].join("\n")
+    );
+
+    expect(config.workspaceRoot).toBe(process.cwd());
+    expect(config.dataDir).toBe(`${process.cwd()}/.handofflow`);
+  });
 });

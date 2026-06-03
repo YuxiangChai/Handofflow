@@ -14,12 +14,12 @@ export function loadConfig(
   dotenvText: string | undefined = env === process.env ? readLocalDotenv() : undefined
 ): AppConfig {
   const configEnv = mergeConfigEnv(parseDotenv(dotenvText), env);
-  const workspaceRoot = configEnv.HANDOFFLOW_WORKSPACE_ROOT ?? process.cwd();
+  const workspaceRoot = optionalConfigValue(configEnv.HANDOFFLOW_WORKSPACE_ROOT) ?? process.cwd();
   return {
     workspaceRoot,
-    dataDir: configEnv.HANDOFFLOW_DATA_DIR ?? join(workspaceRoot, ".handofflow"),
+    dataDir: optionalConfigValue(configEnv.HANDOFFLOW_DATA_DIR) ?? join(workspaceRoot, ".handofflow"),
     gateway: configEnv.HANDOFFLOW_GATEWAY === "telegram" ? "telegram" : "cli",
-    telegramBotToken: configEnv.TELEGRAM_BOT_TOKEN,
+    telegramBotToken: optionalConfigValue(configEnv.TELEGRAM_BOT_TOKEN),
     telegramAllowedChatIds: parseAllowedChatIds(configEnv.TELEGRAM_ALLOWED_CHAT_IDS)
   };
 }
@@ -90,4 +90,11 @@ function parseAllowedChatIds(value: string | undefined): Set<string> | undefined
       .map((item) => item.trim())
       .filter((item) => item.length > 0)
   );
+}
+
+function optionalConfigValue(value: string | undefined): string | undefined {
+  if (value === undefined || value.trim() === "") {
+    return undefined;
+  }
+  return value;
 }

@@ -62,7 +62,7 @@ The long-term implementation should use TypeScript and Node.js.
 
 Reasons:
 
-- The official OpenAI Codex SDK is TypeScript-first.
+- Codex app-server exposes an event-oriented JSON-RPC protocol that fits Handofflow's async handoff model.
 - Handofflow needs async event handling, background task routing, and messaging gateways, which fit Node.js naturally.
 - Telegram, Slack, Discord, and web socket ecosystems are strong in Node.js.
 - TypeScript gives useful structure for task state, backend adapters, and event types.
@@ -75,8 +75,8 @@ Recommended initial stack:
 Runtime: Node.js 20+
 Language: TypeScript
 Package manager: npm or pnpm
-Frontend controller: Codex SDK or OpenAI Responses API
-Backend agent: Codex SDK
+Frontend controller: Codex app-server
+Backend agent: Codex app-server
 Storage: SQLite for MVP
 Gateway MVP: CLI
 Gateway next: Telegram
@@ -84,8 +84,8 @@ Gateway next: Telegram
 
 There are two viable frontend-controller options:
 
-1. **OpenAI Responses API frontend**: use a normal model API call with tools such as `add_task` and `update_task`.
-2. **Codex frontend controller**: use a dedicated Codex thread as the frontend routing agent, so one local Codex install/login can control both conversation routing and backend execution.
+1. **Codex app-server frontend controller**: use a dedicated read-only Codex app-server thread as the frontend routing agent, so one local Codex install/login can control both conversation routing and backend execution.
+2. **OpenAI Responses API frontend**: use a normal model API call with tools such as `add_task` and `update_task`.
 
 The second option is attractive for local-first Handofflow because it avoids requiring a separate model API integration. However, it requires strict isolation so the frontend Codex thread does not directly execute user tasks.
 
@@ -104,7 +104,7 @@ Handofflow Midlayer
 Task store / events / routing / async control
   ↓
 Backend Agent Adapter
-Codex SDK first, others later
+Codex app-server first, others later
 ```
 
 The key boundary is between the frontend agent and the midlayer.
@@ -198,6 +198,7 @@ type Task = {
   backend: "codex";
   workingDirectory?: string;
   activeRunId?: string;
+  activeTurnId?: string;
   backendThreadId?: string;
   createdAt: string;
   updatedAt: string;
@@ -210,7 +211,7 @@ Backend agents should be hidden behind a common interface.
 
 Initial backend:
 
-- Codex SDK backend
+- Codex app-server backend
 
 Fallback backend:
 
@@ -255,32 +256,35 @@ export interface BackendRunHandle {
 
 ## 8. Codex Backend Design
 
-The preferred Codex backend should use the official TypeScript Codex SDK.
+The preferred Codex backend should use Codex app-server because it exposes thread start/resume, active turn steering, and approval/user-input requests through a JSON-RPC protocol.
 
 Expected behavior:
 
-- Start a Codex thread for a new task.
+- Start a Codex app-server thread for a new task.
 - Run the initial task prompt.
-- Store the Codex thread ID.
-- If the user adds more requirements later, continue the same Codex thread when safe.
+- Store the Codex thread ID and active turn ID.
+- If the user adds more requirements while the backend is running, steer the active turn instead of starting a duplicate run.
+- If Codex requests approval, clarification, credentials, or other user input, store the pending approval and route a blocked/approval event through the frontend controller.
 - Capture final message, events, changed files, and errors.
 
 Conceptual flow:
 
 ```ts
-const codex = new Codex();
-const thread = codex.startThread();
-const result = await thread.run(taskPrompt);
+const thread = await appServer.request("thread/start", { cwd });
+const turn = await appServer.request("turn/start", { threadId: thread.id, input });
 ```
 
 For follow-up updates:
 
 ```ts
-const thread = codex.resumeThread(task.codexThreadId);
-const result = await thread.run(updatePrompt);
+await appServer.request("turn/steer", {
+  threadId: task.backendThreadId,
+  expectedTurnId: task.activeTurnId,
+  input
+});
 ```
 
-The `codex exec` backend can remain as a fallback adapter because it is easy to run and debug, but it should not be the main long-term integration if the SDK is stable enough.
+The `codex exec` backend can remain as a future fallback adapter because it is easy to run and debug, but app-server is the main integration for async Handofflow behavior.
 
 ## 9. Codex Frontend Controller Option
 
@@ -622,7 +626,7 @@ src/
 
   backends/
     types.ts
-    codex-sdk-runner.ts
+    codex-app-server-runner.ts
     codex-exec-runner.ts
 
   storage/
@@ -664,7 +668,7 @@ Runtime data should be isolated under `.handofflow/`:
 - CLI gateway.
 - Frontend controller using either OpenAI Responses API tools or a dedicated Codex frontend session.
 - SQLite task store.
-- Codex SDK backend runner.
+- Codex app-server backend runner.
 - Async task execution.
 - Completion event routed back through frontend model.
 

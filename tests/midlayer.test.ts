@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HandofflowService } from "../src/midlayer/service.js";
-import { JsonTaskStore } from "../src/midlayer/task-store.js";
+import { SqliteTaskStore } from "../src/midlayer/task-store.js";
 import type { BackendRunner, BackendRunResult, FrontendController, FrontendDecision } from "../src/types.js";
 
 describe("HandofflowService", () => {
@@ -49,7 +49,7 @@ describe("HandofflowService", () => {
       )
     };
     const sent: string[] = [];
-    const store = new JsonTaskStore(join(dir, "tasks.json"));
+    const store = new SqliteTaskStore(join(dir, "handofflow.db"));
     const service = new HandofflowService({
       taskStore: store,
       frontend,
@@ -79,6 +79,10 @@ describe("HandofflowService", () => {
         prompt: expect.not.stringContaining("Create a page")
       })
     );
+    const firstPrompt = vi.mocked(backend.run).mock.calls[0]?.[0].prompt ?? "";
+    expect(firstPrompt).toContain("If you cannot continue because you need clarification, permission");
+    expect(firstPrompt).toContain("finish with a clear blocked summary for Handofflow");
+    expect(firstPrompt).toContain("Do not ask the user directly");
     expect(sent).toEqual([]);
 
     releaseBackend();
@@ -117,7 +121,7 @@ describe("HandofflowService", () => {
         finalMessage: "Updated README."
       }))
     };
-    const store = new JsonTaskStore(join(dir, "tasks.json"));
+    const store = new SqliteTaskStore(join(dir, "handofflow.db"));
     const service = new HandofflowService({
       taskStore: store,
       frontend,
@@ -171,7 +175,7 @@ describe("HandofflowService", () => {
       run: vi.fn()
     };
     const sent: string[] = [];
-    const store = new JsonTaskStore(join(dir, "tasks.json"));
+    const store = new SqliteTaskStore(join(dir, "handofflow.db"));
     const service = new HandofflowService({
       taskStore: store,
       frontend,
@@ -195,7 +199,7 @@ describe("HandofflowService", () => {
   });
 
   it("updates an existing task and starts a follow-up backend run with task-local context", async () => {
-    const store = new JsonTaskStore(join(dir, "tasks.json"));
+    const store = new SqliteTaskStore(join(dir, "handofflow.db"));
     const task = await store.createTask({
       conversationId: "conv-1",
       userId: "user-1",
@@ -308,7 +312,7 @@ describe("HandofflowService", () => {
       })
     };
     const sent: string[] = [];
-    const store = new JsonTaskStore(join(dir, "tasks.json"));
+    const store = new SqliteTaskStore(join(dir, "handofflow.db"));
     const service = new HandofflowService({
       taskStore: store,
       frontend,
@@ -355,4 +359,234 @@ describe("HandofflowService", () => {
     expect(sent).toEqual([expect.stringContaining("Updated task with dark mode.")]);
     expect(sent[0]).not.toContain("Stale run");
   });
+
+  it("steers an active app-server turn when a new update arrives", async () => {
+    const store = new SqliteTaskStore(join(dir, "handofflow.db"));
+    const task = await store.createTask({
+      conversationId: "conv-1",
+      userId: "user-1",
+      title: "Create HTML",
+      description: "Create a page.",
+      backend: "codex"
+    });
+    await store.updateTask(task.id, {
+      status: "running",
+      activeRunId: "run-task-0001",
+      backendThreadId: "thread-1",
+      activeTurnId: "turn-1"
+    });
+    const frontend: FrontendController = {
+      decide: vi.fn(async (): Promise<FrontendDecision> => ({
+        action: "update_task",
+        message: "Steering task-0001 with the new requirement.",
+        taskId: task.id,
+        update: "Make it dark mode."
+      })),
+      replyToBackendEvent: vi.fn()
+    };
+    const backend: BackendRunner = {
+      run: vi.fn(),
+      steer: vi.fn()
+    };
+    const service = new HandofflowService({
+      taskStore: store,
+      frontend,
+      backendRunner: backend,
+      workspaceRoot: dir,
+      sendMessage: vi.fn()
+    });
+
+    const reply = await service.handleUserMessage({
+      conversationId: "conv-1",
+      userId: "user-1",
+      message: "Actually make it dark mode"
+    });
+
+    expect(reply).toBe("Steering task-0001 with the new requirement.");
+    expect(backend.run).not.toHaveBeenCalled();
+    expect(backend.steer).toHaveBeenCalledWith({
+      taskId: task.id,
+      threadId: "thread-1",
+      turnId: "turn-1",
+      prompt: expect.stringContaining("Make it dark mode.")
+    });
+    expect(await store.listUpdates(task.id)).toEqual([expect.objectContaining({ update: "Make it dark mode." })]);
+  });
+
+  it("stores approval requests, prompts the user, and handles a decline", async () => {
+    const decisions: FrontendDecision[] = [
+      {
+        action: "add_task",
+        message: "Started task-0001.",
+        task: {
+          title: "Clean sessions",
+          description: "Delete the old frontend session file.",
+          backend: "codex"
+        }
+      }
+    ];
+    const frontend: FrontendController = {
+      decide: vi.fn(async (): Promise<FrontendDecision> => decisions.shift() ?? { action: "reply", message: "chat" }),
+      replyToBackendEvent: vi.fn(async (event) => `Event ${event.type}: ${event.message}`)
+    };
+    const backend: BackendRunner = {
+      run: vi.fn(async (request): Promise<BackendRunResult> => {
+        await request.onApprovalRequested?.({
+          threadId: "thread-1",
+          turnId: "turn-1",
+          requestId: "approval-1",
+          kind: "command",
+          message: [
+            "Codex needs approval before continuing.",
+            "Command: rm -rf /Users/yuxiang/.codex/sessions/frontend-session.json",
+            `Working directory: ${dir}`,
+            "Reason: Delete old frontend session file outside the workspace."
+          ].join("\n")
+        });
+        return {
+          status: "blocked",
+          threadId: "thread-1",
+          turnId: "turn-1",
+          finalMessage: "Approval declined."
+        };
+      })
+    };
+    const sent: string[] = [];
+    const store = new SqliteTaskStore(join(dir, "handofflow.db"));
+    const service = new HandofflowService({
+      taskStore: store,
+      frontend,
+      backendRunner: backend,
+      workspaceRoot: dir,
+      sendMessage: async (_conversationId, message) => {
+        sent.push(message);
+      }
+    });
+
+    await service.handleUserMessage({
+      conversationId: "conv-1",
+      userId: "user-1",
+      message: "Clean old sessions"
+    });
+    await waitFor(() => sent.length === 1);
+
+    expect(await store.listPendingApprovals("task-0001")).toEqual([
+      expect.objectContaining({
+        kind: "command",
+        message: expect.stringContaining("Command: rm -rf /Users/yuxiang/.codex/sessions/frontend-session.json"),
+        status: "pending"
+      })
+    ]);
+    expect(frontend.replyToBackendEvent).toHaveBeenCalledTimes(1);
+    expect(frontend.replyToBackendEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "backend.approval_requested",
+        taskId: "task-0001",
+        message: expect.stringContaining("Command: rm -rf /Users/yuxiang/.codex/sessions/frontend-session.json")
+      })
+    );
+    expect(sent[0]).toContain("Command: rm -rf /Users/yuxiang/.codex/sessions/frontend-session.json");
+
+    const declineReply = await service.handleUserMessage({
+      conversationId: "conv-1",
+      userId: "user-1",
+      message: "no"
+    });
+    await service.waitForIdle();
+
+    expect(declineReply).toContain("Declined approval-0001");
+    expect(await store.listPendingApprovals("task-0001")).toEqual([]);
+    expect(frontend.replyToBackendEvent).toHaveBeenCalledTimes(2);
+    expect(sent).toEqual([
+      expect.stringContaining("Command: rm -rf /Users/yuxiang/.codex/sessions/frontend-session.json"),
+      expect.stringContaining("Approval declined.")
+    ]);
+  });
+
+  it("resolves a live pending approval from a user yes message", async () => {
+    const decisions: FrontendDecision[] = [
+      {
+        action: "add_task",
+        message: "Started task-0001.",
+        task: {
+          title: "Install dependencies",
+          description: "Run npm install.",
+          backend: "codex"
+        }
+      }
+    ];
+    const frontend: FrontendController = {
+      decide: vi.fn(async (): Promise<FrontendDecision> => decisions.shift() ?? { action: "reply", message: "chat" }),
+      replyToBackendEvent: vi.fn(async (event) => `Event ${event.type}: ${event.message}`)
+    };
+    let finishBackend!: () => void;
+    const backend: BackendRunner = {
+      run: vi.fn(async (request): Promise<BackendRunResult> => {
+        const decision = await request.onApprovalRequested?.({
+          threadId: "thread-1",
+          turnId: "turn-1",
+          requestId: "approval-1",
+          kind: "command",
+          message: "Command: npm install"
+        });
+        return new Promise((resolve) => {
+          finishBackend = () =>
+            resolve({
+              status: decision === "accept" ? "completed" : "blocked",
+              threadId: "thread-1",
+              turnId: "turn-1",
+              finalMessage: decision === "accept" ? "Installed dependencies." : "Approval declined."
+            });
+        });
+      })
+    };
+    const sent: string[] = [];
+    const store = new SqliteTaskStore(join(dir, "handofflow.db"));
+    const service = new HandofflowService({
+      taskStore: store,
+      frontend,
+      backendRunner: backend,
+      workspaceRoot: dir,
+      sendMessage: async (_conversationId, message) => {
+        sent.push(message);
+      }
+    });
+
+    await service.handleUserMessage({
+      conversationId: "conv-1",
+      userId: "user-1",
+      message: "Install deps"
+    });
+    await waitFor(() => sent.length === 1);
+
+    expect(sent[0]).toContain("Command: npm install");
+    expect(await store.listPendingApprovals("task-0001")).toEqual([
+      expect.objectContaining({ status: "pending", message: "Command: npm install" })
+    ]);
+
+    const reply = await service.handleUserMessage({
+      conversationId: "conv-1",
+      userId: "user-1",
+      message: "yes"
+    });
+    finishBackend();
+    await service.waitForIdle();
+
+    expect(reply).toContain("Approved");
+    expect(await store.listPendingApprovals("task-0001")).toEqual([]);
+    expect(sent).toEqual([
+      expect.stringContaining("Command: npm install"),
+      expect.stringContaining("Installed dependencies.")
+    ]);
+  });
 });
+
+async function waitFor(predicate: () => boolean): Promise<void> {
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    if (predicate()) {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  }
+  throw new Error("Timed out waiting for condition");
+}

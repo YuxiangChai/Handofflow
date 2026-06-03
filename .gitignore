@@ -1,8 +1,11 @@
 .env
 node_modules/
 dist/
-frontend/
+/frontend/
 *.lock
+*.db
+*.db-shm
+*.db-wal
 .venv/
 .pytest_cache/
 __pycache__/

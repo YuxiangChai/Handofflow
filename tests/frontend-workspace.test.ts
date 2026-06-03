@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { syncFrontendWorkspace } from "../src/midlayer/frontend-workspace.js";
-import { JsonTaskStore } from "../src/midlayer/task-store.js";
+import { SqliteTaskStore } from "../src/midlayer/task-store.js";
 
 describe("syncFrontendWorkspace", () => {
   let dir: string;
@@ -17,7 +17,7 @@ describe("syncFrontendWorkspace", () => {
   });
 
   it("writes a compact task board and recent event file for frontend Codex", async () => {
-    const store = new JsonTaskStore(join(dir, "store.json"));
+    const store = new SqliteTaskStore(join(dir, "handofflow.db"));
     const task = await store.createTask({
       conversationId: "conv-1",
       userId: "user-1",

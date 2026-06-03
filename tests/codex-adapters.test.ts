@@ -1,9 +1,9 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { CodexSdkRunner } from "../src/backends/codex-sdk-runner.js";
 import { CodexFrontendController } from "../src/frontend/codex-controller.js";
+import type { JsonRpcMessage } from "../src/backends/codex-app-server-client.js";
 
 describe("Codex adapters", () => {
   let dir: string;
@@ -16,303 +16,296 @@ describe("Codex adapters", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  it("starts frontend controller threads in an explicit trusted workspace mode", async () => {
-    const threadOptions: unknown[] = [];
-    const prompts: string[] = [];
+  it("starts frontend controller threads in a read-only app-server workspace", async () => {
+    const client = new FakeAppServerClient([
+      { thread: { id: "frontend-thread-1" } },
+      { turn: { id: "turn-1" } }
+    ]);
     const controller = new CodexFrontendController({
       workingDirectory: dir,
-      codex: {
-        startThread: (options) => {
-          threadOptions.push(options);
-          return {
-            run: async (prompt) => {
-              prompts.push(prompt);
-              return JSON.stringify({
-                action: "reply",
-                message: "I am doing well."
-              });
-            }
-          };
-        }
-      }
+      client
     });
 
-    const decision = await controller.decide({
+    const decision = controller.decide({
       conversationId: "conv-1",
       userId: "user-1",
       currentMessage: "how are you today",
       workspacePath: dir,
-      taskIndexPath: join(dir, "task-index.json"),
+      taskIndexPath: join(dir, "task-index.json")
+    });
+    await client.waitForNotificationHandler();
+    client.emit({
+      method: "item/completed",
+      params: {
+        threadId: "frontend-thread-1",
+        turnId: "turn-1",
+        item: {
+          type: "agentMessage",
+          text: JSON.stringify({ action: "reply", message: "I am doing well." })
+        }
+      }
+    });
+    client.emit({
+      method: "turn/completed",
+      params: { threadId: "frontend-thread-1", turn: { id: "turn-1", status: "completed" } }
     });
 
-    expect(decision).toEqual({ action: "reply", message: "I am doing well." });
-    expect(threadOptions[0]).toEqual({
-      workingDirectory: dir,
-      skipGitRepoCheck: true,
-      sandboxMode: "read-only"
-    });
-    expect(prompts[0]).toContain("You are the user's fast personal assistant for Handofflow.");
-    expect(prompts[0]).toContain("Response speed is the top priority.");
-    expect(prompts[0]).toContain("Do not think too much.");
-    expect(prompts[0]).toContain("Ordinary chat or Q&A should use reply.");
-    expect(prompts[0]).toContain("Complex tasks that need execution, files, tools, long-running work, or backend agents should use add_task or update_task.");
+    await expect(decision).resolves.toEqual({ action: "reply", message: "I am doing well." });
+    expect(client.requests).toEqual([
+      ["initialize", expect.objectContaining({ clientInfo: expect.objectContaining({ name: "handofflow" }) })],
+      [
+        "thread/start",
+        expect.objectContaining({
+          cwd: dir,
+          approvalPolicy: "never",
+          sandbox: "read-only",
+          serviceName: "handofflow-frontend"
+        })
+      ],
+      [
+        "turn/start",
+        expect.objectContaining({
+          threadId: "frontend-thread-1",
+          input: [
+            expect.objectContaining({
+              type: "text",
+              text: expect.stringContaining("You are the user's fast personal assistant for Handofflow.")
+            })
+          ]
+        })
+      ]
+    ]);
+    const prompt = textInputFrom(client.requests[2]?.[1]);
+    expect(prompt).toContain("Response speed is the top priority.");
+    expect(prompt).toContain("Do not think too much.");
+    expect(prompt).toContain("Ordinary chat or Q&A should use reply.");
+    expect(prompt).toContain("Complex tasks that need execution, files, tools, long-running work, or backend agents should use add_task or update_task.");
+    expect(prompt).toContain("If you need clarification, permission, credentials, account access, or any other input from the user, use ask_clarification.");
+    expect(prompt).toContain("Do not invent permissions or pretend you can grant access yourself.");
   });
 
-  it("persists and resumes the frontend Codex session id", async () => {
+  it("persists and resumes the frontend app-server thread id", async () => {
     const sessionPath = join(dir, "frontend", "session.json");
-    const startedOptions: unknown[] = [];
-    const resumed: string[] = [];
-    const codex = {
-      startThread: (options: unknown) => {
-        startedOptions.push(options);
-        return {
-          id: "frontend-thread-1",
-          run: async () =>
-            JSON.stringify({
-              action: "reply",
-              message: "Started."
-            })
-        };
-      },
-      resumeThread: (threadId: string) => {
-        resumed.push(threadId);
-        return {
-          id: threadId,
-          run: async () =>
-            JSON.stringify({
-              action: "reply",
-              message: "Resumed."
-            })
-        };
-      }
-    };
+    const firstClient = new FakeAppServerClient([
+      { thread: { id: "frontend-thread-1" } },
+      { turn: { id: "turn-1" } }
+    ]);
     const first = new CodexFrontendController({
       workingDirectory: dir,
       sessionPath,
-      codex
+      client: firstClient
     });
 
-    await first.decide({
+    const firstDecision = first.decide({
       conversationId: "conv-1",
       userId: "user-1",
       currentMessage: "hello",
       workspacePath: dir,
       taskIndexPath: join(dir, "task-index.json")
     });
+    await firstClient.waitForNotificationHandler();
+    firstClient.completeTurn("frontend-thread-1", "turn-1", JSON.stringify({ action: "reply", message: "Started." }));
+    await firstDecision;
 
     expect(JSON.parse(await readFile(sessionPath, "utf8"))).toEqual({
       threadId: "frontend-thread-1"
     });
 
+    const secondClient = new FakeAppServerClient([{ turn: { id: "turn-2" } }]);
     const second = new CodexFrontendController({
       workingDirectory: dir,
       sessionPath,
-      codex
+      client: secondClient
     });
-    const decision = await second.decide({
+    const decision = second.decide({
       conversationId: "conv-1",
       userId: "user-1",
       currentMessage: "hello again",
       workspacePath: dir,
       taskIndexPath: join(dir, "task-index.json")
     });
+    await secondClient.waitForNotificationHandler();
+    secondClient.completeTurn("frontend-thread-1", "turn-2", JSON.stringify({ action: "reply", message: "Resumed." }));
 
-    expect(startedOptions).toHaveLength(1);
-    expect(resumed).toEqual(["frontend-thread-1"]);
-    expect(decision).toEqual({ action: "reply", message: "Resumed." });
+    expect(secondClient.requests).not.toContainEqual(["thread/start", expect.anything()]);
+    expect(secondClient.requests).toContainEqual([
+      "turn/start",
+      expect.objectContaining({ threadId: "frontend-thread-1" })
+    ]);
+    await expect(decision).resolves.toEqual({ action: "reply", message: "Resumed." });
   });
 
-  it("discovers and resumes the latest existing frontend Codex session when session.json is missing", async () => {
-    const sessionPath = join(dir, ".handofflow", "frontend", "session.json");
-    const sessionsRoot = join(dir, "codex-home", "sessions");
-    const olderPath = join(sessionsRoot, "2026", "06", "01");
-    const newerPath = join(sessionsRoot, "2026", "06", "02");
-    await mkdir(olderPath, { recursive: true });
-    await mkdir(newerPath, { recursive: true });
-    await writeFile(
-      join(olderPath, "rollout-old.jsonl"),
-      `${JSON.stringify({
-        type: "session_meta",
-        payload: {
-          id: "frontend-thread-old",
-          timestamp: "2026-06-01T00:00:00.000Z",
-          cwd: dir,
-          originator: "codex_sdk_ts"
-        }
-      })}\n`,
-      "utf8"
-    );
-    await writeFile(
-      join(newerPath, "rollout-new.jsonl"),
-      `${JSON.stringify({
-        type: "session_meta",
-        payload: {
-          id: "frontend-thread-new",
-          timestamp: "2026-06-02T00:00:00.000Z",
-          cwd: dir,
-          originator: "codex_sdk_ts"
-        }
-      })}\n`,
-      "utf8"
-    );
-    await writeFile(
-      join(newerPath, "rollout-other-cwd.jsonl"),
-      `${JSON.stringify({
-        type: "session_meta",
-        payload: {
-          id: "backend-thread",
-          timestamp: "2026-06-03T00:00:00.000Z",
-          cwd: join(dir, "backend"),
-          originator: "codex_sdk_ts"
-        }
-      })}\n`,
-      "utf8"
-    );
-    const startedOptions: unknown[] = [];
-    const resumed: string[] = [];
+  it("starts a new frontend app-server thread when the persisted thread is missing", async () => {
+    const sessionPath = join(dir, "frontend", "session.json");
+    await mkdir(dirname(sessionPath), { recursive: true });
+    await writeFile(sessionPath, `${JSON.stringify({ threadId: "missing-thread" }, null, 2)}\n`, "utf8");
+    const client = new FakeAppServerClient([
+      new Error("thread not found: missing-thread"),
+      { thread: { id: "frontend-thread-2" } },
+      { turn: { id: "turn-2" } }
+    ]);
     const controller = new CodexFrontendController({
       workingDirectory: dir,
       sessionPath,
-      sessionsRoot,
-      codex: {
-        startThread: (options) => {
-          startedOptions.push(options);
-          return {
-            id: "unexpected-new-thread",
-            run: async () =>
-              JSON.stringify({
-                action: "reply",
-                message: "Started."
-              })
-          };
-        },
-        resumeThread: (threadId) => {
-          resumed.push(threadId);
-          return {
-            id: threadId,
-            run: async () =>
-              JSON.stringify({
-                action: "reply",
-                message: "Resumed discovered session."
-              })
-          };
-        }
-      }
+      client
     });
 
-    const decision = await controller.decide({
+    const decision = controller.decide({
       conversationId: "conv-1",
       userId: "user-1",
-      currentMessage: "hello again",
+      currentMessage: "hello after restart",
       workspacePath: dir,
       taskIndexPath: join(dir, "task-index.json")
     });
+    await client.waitForNotificationHandler();
+    client.completeTurn("frontend-thread-2", "turn-2", JSON.stringify({ action: "reply", message: "Recovered." }));
 
-    expect(startedOptions).toEqual([]);
-    expect(resumed).toEqual(["frontend-thread-new"]);
-    expect(decision).toEqual({ action: "reply", message: "Resumed discovered session." });
+    await expect(decision).resolves.toEqual({ action: "reply", message: "Recovered." });
+    expect(client.requests).toEqual([
+      ["initialize", expect.anything()],
+      ["turn/start", expect.objectContaining({ threadId: "missing-thread" })],
+      [
+        "thread/start",
+        expect.objectContaining({
+          cwd: dir,
+          approvalPolicy: "never",
+          sandbox: "read-only"
+        })
+      ],
+      ["turn/start", expect.objectContaining({ threadId: "frontend-thread-2" })]
+    ]);
     expect(JSON.parse(await readFile(sessionPath, "utf8"))).toEqual({
-      threadId: "frontend-thread-new"
+      threadId: "frontend-thread-2"
     });
   });
 
-  it("runs backend Codex threads with workspace-write and skipGitRepoCheck", async () => {
-    const threadOptions: unknown[] = [];
-    const logPath = join(dir, "logs");
-    const runner = new CodexSdkRunner({
-      codex: {
-        startThread: (options) => {
-          threadOptions.push(options);
-          return {
-            run: async () => ({
-              finalResponse: "done",
-              threadId: "thread-1"
-            })
-          };
-        },
-        resumeThread: () => {
-          throw new Error("not used");
-        }
-      }
-    });
-
-    const result = await runner.run({
-      taskId: "task-0001",
-      workspacePath: dir,
-      logPath,
-      prompt: "Create a page.",
-      context: {
-        task: {
-          id: "task-0001",
-          conversationId: "conv-1",
-          userId: "user-1",
-          title: "Create page",
-          description: "Create a page.",
-          status: "running",
-          backend: "codex",
-          createdAt: "2026-06-02T00:00:00.000Z",
-          updatedAt: "2026-06-02T00:00:00.000Z"
-        },
-        originalInstruction: "Create a page.",
-        updates: []
-      }
-    });
-
-    expect(result.status).toBe("completed");
-    expect(threadOptions[0]).toEqual({
+  it("uses the same frontend app-server thread for backend event replies", async () => {
+    const client = new FakeAppServerClient([
+      { thread: { id: "frontend-thread-1" } },
+      { turn: { id: "turn-1" } }
+    ]);
+    const controller = new CodexFrontendController({
       workingDirectory: dir,
-      skipGitRepoCheck: true,
-      sandboxMode: "workspace-write"
+      client
     });
-    expect(JSON.parse(await readFile(join(logPath, "raw-result.json"), "utf8"))).toEqual({
-      finalResponse: "done",
-      threadId: "thread-1"
+    const reply = controller.replyToBackendEvent({
+      type: "backend.run_completed",
+      taskId: "task-0001",
+      runId: "run-1",
+      threadId: "backend-thread-1",
+      message: "Created index.html."
     });
+    await client.waitForNotificationHandler();
+    client.completeTurn("frontend-thread-1", "turn-1", "Your task is complete.");
+
+    await expect(reply).resolves.toBe("Your task is complete.");
+    expect(textInputFrom(client.requests[2]?.[1])).toContain("A Handofflow backend event arrived.");
   });
 
-  it("uses the Codex thread id as the backend session id and passes abort signals to turns", async () => {
-    let receivedSignal: AbortSignal | undefined;
-    const controller = new AbortController();
-    const runner = new CodexSdkRunner({
-      codex: {
-        startThread: () => ({
-          id: "thread-from-instance",
-          run: async (_prompt, options) => {
-            receivedSignal = options?.signal;
-            return {
-              finalResponse: "done"
-            };
-          }
-        }),
-        resumeThread: () => {
-          throw new Error("not used");
-        }
-      }
+  it("unwraps structured frontend decisions returned for backend events", async () => {
+    const client = new FakeAppServerClient([
+      { thread: { id: "frontend-thread-1" } },
+      { turn: { id: "turn-1" } }
+    ]);
+    const controller = new CodexFrontendController({
+      workingDirectory: dir,
+      client
     });
-
-    const result = await runner.run({
+    const reply = controller.replyToBackendEvent({
+      type: "backend.run_blocked",
       taskId: "task-0001",
-      workspacePath: dir,
-      prompt: "Create a page.",
-      signal: controller.signal,
-      context: {
-        task: {
-          id: "task-0001",
-          conversationId: "conv-1",
-          userId: "user-1",
-          title: "Create page",
-          description: "Create a page.",
-          status: "running",
-          backend: "codex",
-          createdAt: "2026-06-02T00:00:00.000Z",
-          updatedAt: "2026-06-02T00:00:00.000Z"
-        },
-        originalInstruction: "Create a page.",
-        updates: []
-      }
+      runId: "run-1",
+      threadId: "backend-thread-1",
+      message: "Codex needs approval before continuing."
     });
+    await client.waitForNotificationHandler();
+    client.completeTurn(
+      "frontend-thread-1",
+      "turn-1",
+      JSON.stringify({
+        action: "ask_clarification",
+        message: "Codex needs your approval before continuing.",
+        candidateTaskIds: ["task-0001"]
+      })
+    );
 
-    expect(result.threadId).toBe("thread-from-instance");
-    expect(receivedSignal).toBe(controller.signal);
+    await expect(reply).resolves.toBe("Codex needs your approval before continuing.");
   });
 });
+
+class FakeAppServerClient {
+  readonly requests: Array<[string, unknown]> = [];
+  private readonly queuedResults: unknown[];
+  private notificationHandler?: (message: JsonRpcMessage) => void;
+  private resolveNotificationReady?: () => void;
+  private readonly notificationReady = new Promise<void>((resolve) => {
+    this.resolveNotificationReady = resolve;
+  });
+
+  constructor(results: unknown[]) {
+    this.queuedResults = [...results];
+  }
+
+  async initialize(): Promise<void> {
+    this.requests.push(["initialize", { clientInfo: { name: "handofflow" } }]);
+  }
+
+  async request(method: string, params?: unknown): Promise<unknown> {
+    this.requests.push([method, params]);
+    const result = this.queuedResults.shift() ?? {};
+    if (result instanceof Error) {
+      throw result;
+    }
+    return result;
+  }
+
+  respond(): void {}
+
+  onNotification(handler: (message: JsonRpcMessage) => void): () => void {
+    this.notificationHandler = handler;
+    this.resolveNotificationReady?.();
+    return () => {};
+  }
+
+  onServerRequest(): () => void {
+    return () => {};
+  }
+
+  emit(message: JsonRpcMessage): void {
+    this.notificationHandler?.(message);
+  }
+
+  completeTurn(threadId: string, turnId: string, text: string): void {
+    this.emit({
+      method: "item/completed",
+      params: {
+        threadId,
+        turnId,
+        item: { type: "agentMessage", text }
+      }
+    });
+    this.emit({
+      method: "turn/completed",
+      params: { threadId, turn: { id: turnId, status: "completed" } }
+    });
+  }
+
+  async waitForNotificationHandler(): Promise<void> {
+    await this.notificationReady;
+  }
+}
+
+function textInputFrom(params: unknown): string {
+  if (!isRecord(params) || !Array.isArray(params.input)) {
+    throw new Error("Missing input");
+  }
+  const first = params.input[0];
+  if (!isRecord(first) || typeof first.text !== "string") {
+    throw new Error("Missing text input");
+  }
+  return first.text;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}

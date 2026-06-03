@@ -12,9 +12,27 @@ export type Task = {
   backend: BackendName;
   workingDirectory?: string;
   activeRunId?: string;
+  activeTurnId?: string;
   backendThreadId?: string;
   createdAt: string;
   updatedAt: string;
+};
+
+export type PendingApprovalKind = "command" | "file_change" | "permissions" | "user_input";
+export type BackendApprovalDecision = "accept" | "acceptForSession" | "decline" | "cancel";
+
+export type PendingApproval = {
+  id: string;
+  taskId: string;
+  runId: string;
+  threadId: string;
+  turnId: string;
+  requestId: string;
+  kind: PendingApprovalKind;
+  status: "pending" | "resolved";
+  message: string;
+  createdAt: string;
+  resolvedAt?: string;
 };
 
 export type TaskUpdate = {
@@ -26,11 +44,18 @@ export type TaskUpdate = {
 };
 
 export type BackendEvent = {
-  type: "backend.run_started" | "backend.run_completed" | "backend.run_failed";
+  type:
+    | "backend.run_started"
+    | "backend.run_completed"
+    | "backend.run_failed"
+    | "backend.run_blocked"
+    | "backend.approval_requested";
   taskId: string;
   runId: string;
   message: string;
   threadId?: string;
+  turnId?: string;
+  approvalId?: string;
 };
 
 export type BackendResult = {
@@ -93,17 +118,35 @@ export type BackendRunRequest = {
   context: BackendTaskContext;
   previousThreadId?: string;
   signal?: AbortSignal;
+  onTurnStarted?: (event: { threadId: string; turnId: string }) => Promise<void>;
+  onApprovalRequested?: (event: {
+    threadId: string;
+    turnId: string;
+    requestId: string;
+    kind: PendingApprovalKind;
+    message: string;
+  }) => Promise<BackendApprovalDecision>;
+};
+
+export type BackendSteerRequest = {
+  taskId: string;
+  threadId: string;
+  turnId: string;
+  prompt: string;
+  signal?: AbortSignal;
 };
 
 export type BackendRunResult = {
   status: "completed" | "failed" | "blocked";
   threadId?: string;
+  turnId?: string;
   finalMessage?: string;
   rawEvents?: unknown[];
 };
 
 export type BackendRunner = {
   run(request: BackendRunRequest): Promise<BackendRunResult>;
+  steer?(request: BackendSteerRequest): Promise<void>;
 };
 
 export type FrontendController = {

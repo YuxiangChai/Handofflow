@@ -6,10 +6,10 @@ Handofflow is a lightweight async handoff layer between chat gateways and Codex 
 
 - TypeScript / Node.js project
 - CLI gateway
-- Codex frontend-controller adapter
+- Codex app-server frontend-controller adapter
 - Async midlayer with durable task storage
-- Codex SDK backend runner
-- JSON-backed task store for the first MVP
+- Codex app-server backend runner with active-turn steering
+- SQLite-backed task store for the first MVP
 
 ## Run
 
@@ -43,4 +43,4 @@ npm run check
 npm run build
 ```
 
-Runtime state is stored under `.handofflow/`.
+Runtime state is stored under `.handofflow/`, including `handofflow.db`.

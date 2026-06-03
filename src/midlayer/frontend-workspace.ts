@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { JsonTaskStore } from "./task-store.js";
+import type { TaskStore } from "./task-store.js";
 
 export type FrontendWorkspaceState = {
   workspacePath: string;
@@ -8,7 +8,7 @@ export type FrontendWorkspaceState = {
 };
 
 export async function syncFrontendWorkspace(
-  store: JsonTaskStore,
+  store: TaskStore,
   dataDir: string,
   conversationId: string
 ): Promise<FrontendWorkspaceState> {
